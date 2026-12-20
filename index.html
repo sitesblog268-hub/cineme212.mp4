@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi Video Firebase Uploader — videos-8c271</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #131a26;
+      --border: #253044;
+      --text: #e6edf7;
+      --muted: #94a3b8;
+      --accent: #e11d48;
+      --accent-hover: #be123c;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      max-width: 900px;
+      margin: 36px auto;
+      padding: 0 16px;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      margin-bottom: 20px;
+    }
+    h1, h2 { margin: 0 0 8px; }
+    p { margin: 0 0 14px; color: var(--muted); font-size: 0.95rem; }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      margin-top: 12px;
+    }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      padding: 10px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary {
+      background: #1e293b;
+      border: 1px solid var(--border);
+    }
+    button.danger {
+      background: transparent;
+      border: 1px solid rgba(239, 68, 68, 0.5);
+      color: #fca5a5;
+      padding: 6px 10px;
+      font-size: 0.85rem;
+    }
+    .item {
+      border-bottom: 1px solid var(--border);
+      padding: 14px 0;
+    }
+    .item:last-child { border-bottom: none; }
+    .item-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 8px;
+    }
+    progress {
+      width: 100%;
+      height: 10px;
+      margin-top: 6px;
+    }
+    video {
+      width: 100%;
+      max-height: 360px;
+      border-radius: 10px;
+      background: #000;
+    }
+    .status {
+      font-size: 0.9rem;
+      color: var(--muted);
+      margin-top: 12px;
+      white-space: pre-line;
+    }
+    .meta {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>Multi Video Uploader</h1>
+    <p>Project: <strong>videos-8c271</strong> — Storage bucket: <strong>videos-8c271.firebasestorage.app</strong></p>
+    <input id="videoInput" type="file" accept="video/*" multiple />
+    <div class="controls">
+      <button id="uploadBtn" type="button">Upload Selected Videos</button>
+      <button id="refreshBtn" class="secondary" type="button">Refresh List</button>
+    </div>
+    <div id="progressList"></div>
+    <div id="statusText" class="status"></div>
+  </div>
+
+  <div class="card">
+    <h2>Saved Videos</h2>
+    <div id="videoList">Loading...</div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
+    import {
+      getStorage,
+      ref,
+      uploadBytesResumable,
+      getDownloadURL,
+      deleteObject
+    } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-storage.js";
+    import {
+      getFirestore,
+      collection,
+      addDoc,
+      getDocs,
+      deleteDoc,
+      doc,
+      query,
+      orderBy,
+      serverTimestamp
+    } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyCRLsUubgVtORoxtRXkHvftOLUAjrYfykA",
+      authDomain: "videos-8c271.firebaseapp.com",
+      projectId: "videos-8c271",
+      storageBucket: "videos-8c271.firebasestorage.app",
+      messagingSenderId: "114410080943",
+      appId: "1:114410080943:web:4ebc7c87612a1bae4c625a"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const storage = getStorage(app);
+    const db = getFirestore(app);
+
+    const videoInput = document.getElementById("videoInput");
+    const uploadBtn = document.getElementById("uploadBtn");
+    const refreshBtn = document.getElementById("refreshBtn");
+    const progressList = document.getElementById("progressList");
+    const statusText = document.getElementById("statusText");
+    const videoList = document.getElementById("videoList");
+
+    function createProgressRow(filename) {
+      const wrap = document.createElement("div");
+      wrap.className = "item";
+      const label = document.createElement("div");
+      label.textContent = `${filename} — 0%`;
+      const bar = document.createElement("progress");
+      bar.max = 100;
+      bar.value = 0;
+      wrap.append(label, bar);
+      progressList.appendChild(wrap);
+      return { label, bar };
+    }
+
+    function uploadSingleVideo(file) {
+      return new Promise((resolve, reject) => {
+        const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const storagePath = `videos/${crypto.randomUUID()}_${safeName}`;
+        const storageRef = ref(storage, storagePath);
+        const task = uploadBytesResumable(storageRef, file, {
+          contentType: file.type || "video/mp4"
+        });
+
+        const row = createProgressRow(file.name);
+
+        task.on(
+          "state_changed",
+          (snapshot) => {
+            const pct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100);
+            row.bar.value = pct;
+            row.label.textContent = `${file.name} — ${pct}%`;
+          },
+          (err) => {
+            row.label.textContent = `${file.name} — Failed (${err.code || err.message})`;
+            reject(err);
+          },
+          async () => {
+            const downloadUrl = await getDownloadURL(task.snapshot.ref);
+            const docRef = await addDoc(collection(db, "videos"), {
+              originalName: file.name,
+              storagePath,
+              downloadUrl,
+              mimeType: file.type || "application/octet-stream",
+              sizeBytes: file.size,
+              createdAt: serverTimestamp()
+            });
+            row.label.textContent = `${file.name} — Done`;
+            resolve({ id: docRef.id, originalName: file.name });
+          }
+        );
+      });
+    }
+
+    async function deleteVideo(videoId, storagePath) {
+      if (!confirm("Delete this video from Firestore and Storage?")) return;
+      try {
+        if (storagePath) {
+          await deleteObject(ref(storage, storagePath)).catch(() => {});
+        }
+        await deleteDoc(doc(db, "videos", videoId));
+        await loadVideos();
+      } catch (err) {
+        alert(`Delete failed: ${err.message}`);
+      }
+    }
+
+    async function loadVideos() {
+      videoList.textContent = "Loading...";
+      try {
+        const q = query(collection(db, "videos"), orderBy("createdAt", "desc"));
+        const snap = await getDocs(q);
+        if (snap.empty) {
+          videoList.textContent = "No videos uploaded yet.";
+          return;
+        }
+
+        videoList.innerHTML = "";
+        snap.forEach((docSnap) => {
+          const v = docSnap.data();
+          const sizeMB = ((v.sizeBytes || 0) / (1024 * 1024)).toFixed(2);
+
+          const item = document.createElement("div");
+          item.className = "item";
+
+          const header = document.createElement("div");
+          header.className = "item-header";
+
+          const info = document.createElement("div");
+          info.innerHTML = `<strong>${v.originalName || docSnap.id}</strong><div class="meta">${sizeMB} MB · ${v.mimeType || "video"}</div>`;
+
+          const delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "danger";
+          delBtn.textContent = "Delete";
+          delBtn.addEventListener("click", () => deleteVideo(docSnap.id, v.storagePath));
+
+          header.append(info, delBtn);
+
+          const player = document.createElement("video");
+          player.src = v.downloadUrl;
+          player.controls = true;
+          player.preload = "metadata";
+
+          item.append(header, player);
+          videoList.appendChild(item);
+        });
+      } catch (err) {
+        videoList.textContent = `Failed to load videos: ${err.message}`;
+      }
+    }
+
+    uploadBtn.addEventListener("click", async () => {
+      const files = Array.from(videoInput.files || []);
+      if (files.length === 0) {
+        statusText.textContent = "Select at least one video file first.";
+        return;
+      }
+
+      uploadBtn.disabled = true;
+      progressList.innerHTML = "";
+      statusText.textContent = `Uploading ${files.length} video(s)...`;
+
+      const settled = await Promise.allSettled(files.map(uploadSingleVideo));
+      const ok = settled.filter((r) => r.status === "fulfilled").length;
+      const fail = settled.length - ok;
+
+      statusText.textContent = `Done: ${ok} succeeded, ${fail} failed.`;
+      videoInput.value = "";
+      uploadBtn.disabled = false;
+      await loadVideos();
+    });
+
+    refreshBtn.addEventListener("click", loadVideos);
+
+    loadVideos();
+  </script>
+</body>
+</html>
